@@ -1,17 +1,17 @@
 import {
   collection,
-  deleteDoc,
   doc,
   getDoc,
   getDocs,
   query,
+  runTransaction,
   serverTimestamp,
   setDoc,
-  updateDoc,
   where,
   type Firestore,
 } from 'firebase/firestore'
-import { toDate } from './firestoreDates'
+import { assertFirebaseAdmin } from './firebaseClient'
+import { mapProductoDocument } from './mapProductoDocument'
 import type {
   ProductoAdminReader,
   ProductoByCommerceReader,
@@ -25,13 +25,10 @@ import type {
   ProductoEstado,
   ProductoPayload,
 } from '../../types/producto'
-
-function generarIdProducto(): string {
-  if (typeof crypto !== 'undefined' && 'randomUUID' in crypto) {
-    return crypto.randomUUID()
-  }
-  return `prod_${Date.now()}_${Math.random().toString(36).slice(2, 12)}`
-}
+import { createCryptoIdGenerator } from '../cryptoIdGenerator'
+import { createReadableIdGenerator } from '../readableIdGenerator'
+import type { NamedIdGenerator } from '../../ports/idGenerator'
+import { requireManagedInventoryPair } from './inventoryLedger'
 
 export class FirebaseProductoRepository implements
   ProductoCreator,
@@ -40,10 +37,16 @@ export class FirebaseProductoRepository implements
   ProductoStateWriter,
   ProductoDeleter,
   ProductoAdminReader {
-  constructor(private readonly db: Firestore) {}
+  constructor(
+    private readonly db: Firestore,
+    private readonly idGenerator: NamedIdGenerator = createReadableIdGenerator(createCryptoIdGenerator()),
+  ) {}
 
   async create(payload: ProductoPayload, uid: string): Promise<string> {
-    const idProducto = generarIdProducto()
+    if (!Number.isSafeInteger(payload.stock) || payload.stock < 0) {
+      throw new Error('El stock del producto no es válido.')
+    }
+    const idProducto = this.idGenerator.next(payload.nombre_producto)
 
     const docData: Record<string, unknown> = {
       id_producto: idProducto,
@@ -55,6 +58,8 @@ export class FirebaseProductoRepository implements
       stock: payload.stock,
       estado: payload.estado,
       imagen_url: payload.imagen_url.trim() ? payload.imagen_url : null,
+      inventory_version: 1,
+      inventory_offer_id: null,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     }
@@ -66,47 +71,81 @@ export class FirebaseProductoRepository implements
   async getByComercio(idComercio: string): Promise<ProductoDocument[]> {
     const productosQuery = query(collection(this.db, 'productos'), where('id_comercio', '==', idComercio))
     const snapshot = await getDocs(productosQuery)
-    return snapshot.docs.map((docSnap) => {
-      const data = docSnap.data()
-      return {
-        ...data,
-        createdAt: toDate(data.createdAt),
-        updatedAt: toDate(data.updatedAt),
-      } as ProductoDocument
-    })
+    return snapshot.docs
+      .filter((docSnap) => docSnap.data().archivedAt === undefined)
+      .map((docSnap) => mapProductoDocument(docSnap.id, docSnap.data()))
   }
 
   async getById(idProducto: string): Promise<ProductoDocument | null> {
     const snap = await getDoc(doc(this.db, 'productos', idProducto))
-    if (!snap.exists()) return null
-    const data = snap.data()
-    return {
-      ...data,
-      createdAt: toDate(data.createdAt),
-      updatedAt: toDate(data.updatedAt),
-    } as ProductoDocument
+    if (!snap.exists() || snap.data().archivedAt !== undefined) return null
+    return mapProductoDocument(snap.id, snap.data())
   }
 
   async updateEstado(idProducto: string, estado: ProductoEstado): Promise<void> {
-    await updateDoc(doc(this.db, 'productos', idProducto), {
-      estado,
-      updatedAt: serverTimestamp(),
+    await assertFirebaseAdmin()
+    const productRef = doc(this.db, 'productos', idProducto)
+    await runTransaction(this.db, async (transaction) => {
+      const productSnapshot = await transaction.get(productRef)
+      if (!productSnapshot.exists()) throw new Error('El producto ya no existe.')
+      const product = productSnapshot.data()
+      const offerId = typeof product.inventory_offer_id === 'string'
+        ? product.inventory_offer_id
+        : ''
+
+      if (offerId) {
+        const offerRef = doc(this.db, 'ofertas', offerId)
+        const offerSnapshot = await transaction.get(offerRef)
+        if (!offerSnapshot.exists()) throw new Error('La oferta asociada ya no existe.')
+        const offer = offerSnapshot.data()
+        requireManagedInventoryPair(offerId, idProducto, offer, product)
+        transaction.update(offerRef, {
+          estado: estado === 'pausado' ? 'pausada' : 'disponible',
+        })
+      }
+
+      transaction.update(productRef, {
+        estado,
+        updatedAt: serverTimestamp(),
+      })
     })
   }
 
   async delete(idProducto: string): Promise<void> {
-    await deleteDoc(doc(this.db, 'productos', idProducto))
+    await assertFirebaseAdmin()
+    const productRef = doc(this.db, 'productos', idProducto)
+    await runTransaction(this.db, async (transaction) => {
+      const productSnapshot = await transaction.get(productRef)
+      if (!productSnapshot.exists()) return
+      const product = productSnapshot.data()
+      const offerId = typeof product.inventory_offer_id === 'string'
+        ? product.inventory_offer_id
+        : ''
+
+      if (offerId) {
+        const offerRef = doc(this.db, 'ofertas', offerId)
+        const offerSnapshot = await transaction.get(offerRef)
+        if (!offerSnapshot.exists()) throw new Error('La oferta asociada ya no existe.')
+        const offer = offerSnapshot.data()
+        requireManagedInventoryPair(offerId, idProducto, offer, product, true)
+        transaction.update(offerRef, {
+          estado: 'archivada',
+          archivedAt: serverTimestamp(),
+        })
+      }
+
+      transaction.update(productRef, {
+        archivedAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    })
   }
 
   async getAll(): Promise<ProductoDocument[]> {
+    await assertFirebaseAdmin()
     const snapshot = await getDocs(collection(this.db, 'productos'))
-    return snapshot.docs.map((docSnap) => {
-      const storedData = docSnap.data()
-      return {
-        ...storedData,
-        createdAt: toDate(storedData.createdAt),
-        updatedAt: toDate(storedData.updatedAt),
-      } as ProductoDocument
-    })
+    return snapshot.docs
+      .filter((docSnap) => docSnap.data().archivedAt === undefined)
+      .map((docSnap) => mapProductoDocument(docSnap.id, docSnap.data()))
   }
 }

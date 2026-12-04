@@ -1,5 +1,7 @@
 import useMisReservas from '../hooks/useMisReservas'
 import type { ReservaConOferta } from '../types/reserva'
+import Icon from './Icon'
+import { formatPEN } from '../utils/currency'
 
 interface MisReservasProps {
   idUsuario: string
@@ -28,6 +30,7 @@ export default function MisReservas({ idUsuario }: MisReservasProps) {
     error,
     cancelandoId,
     errorCancelId,
+    errorCancelMessage,
     reservaAEliminar,
     selectReservaToDelete,
     closeDeleteConfirmation,
@@ -35,9 +38,9 @@ export default function MisReservas({ idUsuario }: MisReservasProps) {
   } = useMisReservas(idUsuario)
 
   return (
-    <section className="profile-section" aria-labelledby="consumer-reservas-title">
+    <section id="reservas" className="profile-section" aria-labelledby="consumer-reservas-title">
       <header className="profile-section-head">
-        <span className="profile-section-icon" aria-hidden="true">🧾</span>
+        <span className="profile-section-icon"><Icon name="clipboard" /></span>
         <div>
           <h2 id="consumer-reservas-title">Mis reservas</h2>
           <p>El historial de todo lo que reservaste en FoodBack.</p>
@@ -65,10 +68,10 @@ export default function MisReservas({ idUsuario }: MisReservasProps) {
               <div className="reserva-item-info">
                 <span className="reserva-item-title">{reserva.nombre_producto}</span>
                 <span className="reserva-item-meta">
-                  Cantidad: {reserva.cantidad} · S/ {(reserva.precio_oferta * reserva.cantidad).toFixed(2)}
+                  Cantidad: {reserva.cantidad} · {formatPEN(reserva.precio_oferta * reserva.cantidad)}
                 </span>
                 {reserva.horario_recojo && (
-                  <span className="reserva-item-meta">🕒 Recojo: {reserva.horario_recojo}</span>
+                  <span className="reserva-item-meta"><Icon name="clock" size={15} /> Recojo: {reserva.horario_recojo}</span>
                 )}
                 <span className="reserva-item-meta">{formatearFecha(reserva)}</span>
               </div>
@@ -84,10 +87,10 @@ export default function MisReservas({ idUsuario }: MisReservasProps) {
                   onClick={() => selectReservaToDelete(reserva)}
                   disabled={cancelandoId === reserva.id_reserva}
                 >
-                  {cancelandoId === reserva.id_reserva ? '...' : '🗑'}
+                  {cancelandoId === reserva.id_reserva ? '...' : <Icon name="trash" />}
                 </button>
                 {errorCancelId === reserva.id_reserva && (
-                  <span className="field-error">No se pudo eliminar. Intenta de nuevo.</span>
+                  <span className="field-error">{errorCancelMessage ?? 'No se pudo cancelar la reserva.'}</span>
                 )}
               </div>
             </div>

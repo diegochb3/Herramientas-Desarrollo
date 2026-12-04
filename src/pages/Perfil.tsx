@@ -1,15 +1,24 @@
-import { Navigate } from 'react-router-dom'
+import { useEffect } from 'react'
+import { Navigate, useLocation } from 'react-router-dom'
 import { useAuthSession, useRefreshUserProfile, useUserProfile } from '../context/AuthContext'
 import ProfileConsumerForm from '../components/ProfileConsumerForm'
 import ProfileStoreForm from '../components/ProfileStoreForm'
 import MisReservas from '../components/MisReservas'
 import MisPublicaciones from '../components/MisPublicaciones'
+import Icon from '../components/Icon'
 import '../styles/perfil.css'
 
 export default function Perfil() {
   const { user, loading } = useAuthSession()
   const { profile } = useUserProfile()
   const { refreshProfile } = useRefreshUserProfile()
+  const { hash } = useLocation()
+
+  useEffect(() => {
+    if (hash === '#reservas') {
+      document.getElementById('reservas')?.scrollIntoView()
+    }
+  }, [hash, profile])
 
   if (loading) return null
   if (!user) return <Navigate to="/" replace />
@@ -48,7 +57,7 @@ export default function Perfil() {
           <h1>{displayName}</h1>
           <p>{isStore ? 'Personaliza los datos de tu comercio.' : 'Personaliza tu cuenta y tus preferencias.'}</p>
           <span className={`account-type-badge${isStore ? ' account-type-badge-store' : ''}`}>
-            <span aria-hidden="true">{isStore ? '🏪' : '🛒'}</span>
+            <Icon name={isStore ? 'store' : 'shoppingCart'} />
             {isStore ? 'Comercio' : 'Consumidor'}
           </span>
         </div>

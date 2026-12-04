@@ -1,21 +1,24 @@
+import { useState } from 'react'
 import useMisPublicaciones from '../hooks/useMisPublicaciones'
 import { CATEGORIAS_VISUALES } from '../config/ofertaCategories'
+import type { OwnedOferta } from '../types/oferta'
+import { toLocalDateTime } from '../utils/publicacionEditor'
+import Icon from './Icon'
+import { formatPEN } from '../utils/currency'
 
 interface Props {
   uid: string
 }
 
-function toLocalDateTime(value: Date): string {
-  return new Date(value.getTime() - value.getTimezoneOffset() * 60_000).toISOString().slice(0, 16)
-}
-
 export default function MisPublicaciones({ uid }: Props) {
+  const [ofertaAEliminar, setOfertaAEliminar] = useState<OwnedOferta | null>(null)
   const {
     publicaciones,
     seleccionada,
     values,
     loading,
     saving,
+    deletingId,
     message,
     error,
     selectOferta,
@@ -28,7 +31,7 @@ export default function MisPublicaciones({ uid }: Props) {
   return (
     <section className="profile-section my-publications" aria-labelledby="my-publications-title">
       <header className="profile-section-head">
-        <span className="profile-section-icon" aria-hidden="true">📦</span>
+        <span className="profile-section-icon"><Icon name="package" /></span>
         <div>
           <h2 id="my-publications-title">Mis Publicaciones</h2>
           <p>Administra los productos publicados por tu comercio.</p>
@@ -54,13 +57,25 @@ export default function MisPublicaciones({ uid }: Props) {
                 <span className="profile-publication-category">{category?.label ?? 'Producto'}</span>
                 <h3>{oferta.data.nombre_producto}</h3>
                 <p>{oferta.data.descripcion}</p>
-                <strong>S/ {oferta.data.precio_oferta.toFixed(2)}</strong>
+                <div className="profile-publication-prices">
+                  {oferta.data.precio_original > oferta.data.precio_oferta && (
+                    <del className="profile-publication-original-price">
+                      {formatPEN(oferta.data.precio_original)}
+                    </del>
+                  )}
+                  <strong>{formatPEN(oferta.data.precio_oferta)}</strong>
+                </div>
               </div>
               <div className="profile-publication-actions">
                 <button type="button" className="btn btn-outline" onClick={() => selectOferta(oferta)}>
                   Modificar
                 </button>
-                <button type="button" className="btn btn-outline profile-delete-button" onClick={() => void removeOferta(oferta)}>
+                <button
+                  type="button"
+                  className="btn btn-outline profile-delete-button"
+                  onClick={() => setOfertaAEliminar(oferta)}
+                  disabled={deletingId !== null}
+                >
                   Eliminar
                 </button>
               </div>
@@ -124,6 +139,46 @@ export default function MisPublicaciones({ uid }: Props) {
             <button type="button" className="btn btn-outline" disabled={saving} onClick={closeEditor}>Cancelar</button>
           </div>
         </form>
+      )}
+
+      {ofertaAEliminar && (
+        <div
+          className="profile-confirm-overlay"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="publication-delete-title"
+        >
+          <div className="profile-confirm-modal">
+            <h3 id="publication-delete-title" className="profile-confirm-title">
+              ¿Eliminar publicación?
+            </h3>
+            <p className="profile-confirm-body">
+              ¿Archivar "{ofertaAEliminar.data.nombre_producto}"? Dejará de estar disponible para nuevas reservas y se conservará para el historial.
+              También se archivará el producto asociado.
+            </p>
+            <div className="profile-confirm-actions">
+              <button
+                type="button"
+                className="profile-confirm-btn profile-confirm-btn-secondary"
+                onClick={() => setOfertaAEliminar(null)}
+                disabled={deletingId !== null}
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                className="profile-confirm-btn profile-confirm-btn-danger"
+                onClick={async () => {
+                  await removeOferta(ofertaAEliminar.id)
+                  setOfertaAEliminar(null)
+                }}
+                disabled={deletingId !== null}
+              >
+                {deletingId === ofertaAEliminar.id ? 'Archivando...' : 'Sí, archivar'}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </section>
   )

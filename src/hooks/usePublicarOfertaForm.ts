@@ -1,15 +1,24 @@
-import { useRef, useState, type ChangeEvent, type FormEvent } from 'react'
-import usePublicarOferta from './usePublicarOferta'
-import type { OfertaPayload } from '../types/oferta'
+import { useState, type FormEvent } from 'react'
+import useOfertaImage from './useOfertaImage'
+import useExpirationEvidenceImage from './useExpirationEvidenceImage'
+import useOfertaSchedule from './useOfertaSchedule'
+import useOfertaSubmission from './useOfertaSubmission'
+import { DESCRIPCION_MAX, getPriceWarnings } from '../utils/ofertaForm'
+import { calculateOfertaDiscount } from '../utils/ofertaDiscount'
 import {
-  combinarFechaHora,
-  combinarHorario,
-  DESCRIPCION_MAX,
-  isValidDecimal,
-  normalizeDecimalOnBlur,
-  validateOfertaForm,
-} from '../utils/ofertaForm'
-import type { FieldErrors, OfertaFormValues, OfertaImageMode } from '../utils/ofertaForm'
+  currentDateOnly,
+  currentLocalDateTime,
+  isValidDateOnly,
+} from '../utils/dateOnly'
+import {
+  DEADLINE_AFTER_EXPIRATION_ERROR,
+  DEADLINE_NOT_FUTURE_ERROR,
+  EXPIRED_PRODUCT_DATE_ERROR,
+} from '../utils/validateOfertaForm'
+import type {
+  OfertaFormValidationContext,
+  OfertaFormValues,
+} from '../utils/ofertaFormTypes'
 
 const INITIAL_VALUES: OfertaFormValues = {
   nombre_producto: '',
@@ -20,150 +29,53 @@ const INITIAL_VALUES: OfertaFormValues = {
   cantidad_disponible: '',
   horario_recojo: '',
   fecha_limite: '',
+  fecha_vencimiento: '',
   imagen_url: '',
 }
 
-type FechaPart = 'dia' | 'mes' | 'anio' | 'hora'
-
-function readFileAsDataUrl(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader()
-    reader.onload = () => resolve(reader.result as string)
-    reader.onerror = () => reject(new Error('No se pudo leer la imagen.'))
-    reader.readAsDataURL(file)
-  })
-}
-
 export default function usePublicarOfertaForm() {
-  const { status, statusMessage, saving, clearStatus, showError, publishOferta } = usePublicarOferta()
   const [form, setForm] = useState<OfertaFormValues>(INITIAL_VALUES)
-  const [horarioInicio, setHorarioInicio] = useState('')
-  const [horarioFin, setHorarioFin] = useState('')
-  const [fechaDia, setFechaDia] = useState('')
-  const [fechaMes, setFechaMes] = useState('')
-  const [fechaAnio, setFechaAnio] = useState('')
-  const [fechaHora, setFechaHora] = useState('')
-  const [errors, setErrors] = useState<FieldErrors>({})
-  const [imageMode, setImageMode] = useState<OfertaImageMode>('upload')
-  const [imagePreview, setImagePreview] = useState('')
-  const [imageError, setImageError] = useState('')
-  const fileInputRef = useRef<HTMLInputElement>(null)
 
-  const descripcionRestante = DESCRIPCION_MAX - form.descripcion.length
-  const descuentoValido = isValidDecimal(form.precio_original)
-    && isValidDecimal(form.precio_oferta)
-    && Number(form.precio_oferta) < Number(form.precio_original)
-  const porcentajeDescuento = descuentoValido
-    ? Math.round((1 - Number(form.precio_oferta) / Number(form.precio_original)) * 100)
-    : 0
+  const {
+    horarioInicio,
+    horarioFin,
+    fechaDia,
+    fechaMes,
+    fechaAnio,
+    fechaHora,
+    handleHorarioInicioChange,
+    handleHorarioFinChange,
+    handleFechaChange,
+    resetSchedule,
+  } = useOfertaSchedule({
+    onHorarioChange: (value) => updateField('horario_recojo', value),
+    onFechaChange: (value) => updateField('fecha_limite', value),
+  })
 
-  const updateField = <K extends keyof OfertaFormValues>(field: K, value: OfertaFormValues[K]) => {
-    setForm((current) => ({ ...current, [field]: value }))
-    setErrors((current) => ({ ...current, [field]: undefined }))
-    clearStatus()
-  }
+  const {
+    imageMode,
+    imagePreview,
+    selectedImage: foodImage,
+    imageError,
+    urlInput,
+    scanning: imageScanning,
+    fileInputRef,
+    handleFileChange,
+    handleUrlChange,
+    handlePreviewError,
+    verifyProductName,
+    switchImageMode,
+    removeImage,
+    resetImage,
+  } = useOfertaImage(
+    (value) => updateField('imagen_url', value),
+    undefined,
+    form.nombre_producto,
+  )
+  const expirationEvidence = useExpirationEvidenceImage(form.fecha_vencimiento)
 
-  const handleHorarioInicioChange = (value: string) => {
-    setHorarioInicio(value)
-    updateField('horario_recojo', combinarHorario(value, horarioFin))
-  }
-
-  const handleHorarioFinChange = (value: string) => {
-    setHorarioFin(value)
-    updateField('horario_recojo', combinarHorario(horarioInicio, value))
-  }
-
-  const handleFechaChange = (part: FechaPart, value: string) => {
-    const next = {
-      dia: part === 'dia' ? value : fechaDia,
-      mes: part === 'mes' ? value : fechaMes,
-      anio: part === 'anio' ? value : fechaAnio,
-      hora: part === 'hora' ? value : fechaHora,
-    }
-    if (part === 'dia') setFechaDia(value)
-    if (part === 'mes') setFechaMes(value)
-    if (part === 'anio') setFechaAnio(value)
-    if (part === 'hora') setFechaHora(value)
-    updateField('fecha_limite', combinarFechaHora(next.dia, next.mes, next.anio, next.hora))
-  }
-
-  const handleFileChange = async (event: ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0]
-    if (!file) return
-
-    setImageError('')
-    if (!file.type.startsWith('image/')) {
-      setImageError('Selecciona un archivo de imagen válido (JPG, PNG o WEBP).')
-      return
-    }
-    if (file.size > 5 * 1024 * 1024) {
-      setImageError('La imagen no debe superar los 5 MB.')
-      return
-    }
-
-    try {
-      const dataUrl = await readFileAsDataUrl(file)
-      setImagePreview(dataUrl)
-      updateField('imagen_url', dataUrl)
-    } catch {
-      setImageError('No se pudo cargar la imagen. Intenta con otro archivo.')
-    }
-  }
-
-  const handleUrlChange = (value: string) => {
-    updateField('imagen_url', value)
-    setImagePreview(value.trim())
-    setImageError('')
-  }
-
-  const clearSelectedFile = () => {
-    if (fileInputRef.current) fileInputRef.current.value = ''
-  }
-
-  const switchImageMode = (mode: OfertaImageMode) => {
-    setImageMode(mode)
-    setImageError('')
-    setImagePreview('')
-    updateField('imagen_url', '')
-    clearSelectedFile()
-  }
-
-  const removeImage = () => {
-    setImagePreview('')
-    setImageError('')
-    updateField('imagen_url', '')
-    clearSelectedFile()
-  }
-
-  const resetForm = () => {
-    setForm(INITIAL_VALUES)
-    setHorarioInicio('')
-    setHorarioFin('')
-    setFechaDia('')
-    setFechaMes('')
-    setFechaAnio('')
-    setFechaHora('')
-    setImagePreview('')
-    setImageError('')
-    setErrors({})
-    clearStatus()
-    clearSelectedFile()
-  }
-
-  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault()
-    const now = new Date()
-    const ahoraLocal = new Date(now.getTime() - now.getTimezoneOffset() * 60_000).toISOString().slice(0, 16)
-    const values: OfertaFormValues = {
-      ...form,
-      nombre_producto: form.nombre_producto.trim(),
-      descripcion: form.descripcion.trim(),
-      horario_recojo: form.horario_recojo.trim(),
-      precio_original: normalizeDecimalOnBlur(form.precio_original),
-      precio_oferta: normalizeDecimalOnBlur(form.precio_oferta),
-    }
-
-    const nextErrors = validateOfertaForm(values, {
+  const getValidationContext = (): OfertaFormValidationContext => {
+    return {
       horarioInicio,
       horarioFin,
       fechaDia,
@@ -171,23 +83,75 @@ export default function usePublicarOfertaForm() {
       fechaAnio,
       fechaHora,
       imageMode,
-      ahoraLocal,
-    })
-    setErrors(nextErrors)
-    if (Object.keys(nextErrors).length > 0) {
-      showError('Revisa los campos marcados antes de publicar.')
-      return
+      ahoraLocal: currentLocalDateTime(),
     }
+  }
 
-    const payload: OfertaPayload = {
-      ...values,
-      precio_original: Number(values.precio_original),
-      precio_oferta: Number(values.precio_oferta),
-      cantidad_disponible: Number(values.cantidad_disponible),
-      estado: 'disponible',
-    }
+  const submission = useOfertaSubmission({
+    getValues: () => form,
+    getValidationContext,
+    isExpirationVerified: (expectedDate) =>
+      expirationEvidence.isValidated && expirationEvidence.recognizedDate === expectedDate,
+    onPublished: resetForm,
+  })
+  const todayDateOnly = currentDateOnly()
+  const expirationDateError = isValidDateOnly(form.fecha_vencimiento)
+    && form.fecha_vencimiento < todayDateOnly
+    ? EXPIRED_PRODUCT_DATE_ERROR
+    : submission.errors.fecha_vencimiento
+  const deadlineDate = form.fecha_limite.slice(0, 10)
+  const deadlineDateError = isValidDateOnly(form.fecha_vencimiento)
+    && isValidDateOnly(deadlineDate)
+    && deadlineDate >= form.fecha_vencimiento
+    ? DEADLINE_AFTER_EXPIRATION_ERROR
+    : form.fecha_limite && form.fecha_limite <= currentLocalDateTime()
+      ? DEADLINE_NOT_FUTURE_ERROR
+      : submission.errors.fecha_limite
 
-    await publishOferta(payload, resetForm)
+  const [ofertaTouched, setOfertaTouched] = useState(false)
+  const priceWarnings = getPriceWarnings(form.precio_original, form.precio_oferta, ofertaTouched)
+  const errors = {
+    ...submission.errors,
+    fecha_limite: deadlineDateError,
+    fecha_vencimiento: expirationDateError,
+    precio_original: submission.errors.precio_original ?? priceWarnings.precio_original,
+    precio_oferta: submission.errors.precio_oferta ?? priceWarnings.precio_oferta,
+  }
+
+  const descripcionRestante = DESCRIPCION_MAX - form.descripcion.length
+  const { valid: descuentoValido, percentage: porcentajeDescuento } = calculateOfertaDiscount(
+    form.precio_original,
+    form.precio_oferta,
+  )
+
+  function clearFieldError(field: keyof OfertaFormValues) {
+    submission.clearErrorsFor(field)
+  }
+
+  function updateField<K extends keyof OfertaFormValues>(
+    field: K,
+    value: OfertaFormValues[K],
+  ) {
+    setForm((current) => ({ ...current, [field]: value }))
+    clearFieldError(field)
+    submission.clearStatus()
+  }
+
+  function resetForm() {
+    setForm(INITIAL_VALUES)
+    setOfertaTouched(false)
+    resetSchedule()
+    resetImage()
+    expirationEvidence.removeImage()
+    submission.clearErrors()
+    submission.clearStatus()
+  }
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const productName = form.nombre_producto.trim()
+    if (foodImage && productName && !(await verifyProductName(productName))) return
+    await submission.handleSubmit(event)
   }
 
   return {
@@ -199,25 +163,36 @@ export default function usePublicarOfertaForm() {
     fechaAnio,
     fechaHora,
     errors,
+    markOfertaTouched: () => setOfertaTouched(true),
+    todayDateOnly,
     imageMode,
     imagePreview,
     imageError,
+    urlInput,
+    imageScanning,
+    expirationImagePreview: expirationEvidence.preview,
+    expirationImageError: expirationEvidence.message,
+    expirationImageAnalyzing: expirationEvidence.isAnalyzing,
+    expirationImageValidated: expirationEvidence.isValidated,
+    expirationImageInputRef: expirationEvidence.inputRef,
     fileInputRef,
     descripcionRestante,
-    descuentoValido,
+    descuentoValido: descuentoValido && !priceWarnings.precio_original && !priceWarnings.precio_oferta,
     porcentajeDescuento,
-    status,
-    statusMessage,
-    saving,
+    status: submission.status,
+    statusMessage: submission.statusMessage,
+    saving: submission.saving,
     updateField,
     handleHorarioInicioChange,
     handleHorarioFinChange,
     handleFechaChange,
     handleFileChange,
+    handleExpirationImageChange: expirationEvidence.handleFileChange,
     handleUrlChange,
-    handlePreviewError: () => setImageError('No se pudo cargar la vista previa. Verifica el archivo o la URL.'),
+    handlePreviewError,
     switchImageMode,
     removeImage,
+    removeExpirationImage: expirationEvidence.removeImage,
     resetForm,
     handleSubmit,
   }

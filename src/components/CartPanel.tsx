@@ -2,20 +2,21 @@ import type { MouseEvent } from 'react'
 import { useState } from 'react'
 import { useCartManagement, useCartSummary } from '../context/CartContext'
 import { useAuthSession } from '../context/AuthContext'
-import { useReservationCheckout } from '../context/ApplicationContext'
+import CheckoutModal from './checkout/CheckoutModal'
+import Icon from './Icon'
+import { formatPEN } from '../utils/currency'
 
 interface CartPanelProps {
   open: boolean
   onClose: () => void
+  onOpenLogin: () => void
 }
 
-export default function CartPanel({ open, onClose }: CartPanelProps) {
+export default function CartPanel({ open, onClose, onOpenLogin }: CartPanelProps) {
   const { items, totalPrice } = useCartSummary()
-  const { updateQuantity, removeFromCart, clearCart } = useCartManagement()
+  const { updateQuantity, removeFromCart } = useCartManagement()
   const { user } = useAuthSession()
-  const { crearReservasDesdeCarrito } = useReservationCheckout()
-  const [comprando, setComprando] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const [checkoutOpen, setCheckoutOpen] = useState(false)
 
   if (!open) return null
 
@@ -23,24 +24,14 @@ export default function CartPanel({ open, onClose }: CartPanelProps) {
     if (e.target === e.currentTarget) onClose()
   }
 
-  const handleComprar = async () => {
+  const handleComprar = () => {
     if (!user) {
-      setError('Tenés que iniciar sesión para reservar.')
+      onClose()
+      onOpenLogin()
       return
     }
 
-    setError(null)
-    setComprando(true)
-    try {
-      await crearReservasDesdeCarrito(user.uid, user.email ?? '', items)
-      clearCart()
-      onClose()
-    } catch (err) {
-      console.error('Error al registrar la reserva', err)
-      setError(err instanceof Error ? err.message : 'No se pudo registrar la reserva. Intentá de nuevo.')
-    } finally {
-      setComprando(false)
-    }
+    setCheckoutOpen(true)
   }
 
   return (
@@ -83,14 +74,14 @@ export default function CartPanel({ open, onClose }: CartPanelProps) {
                       </button>
                     </div>
                   </div>
-                  <div className="cart-item-price">S/ {(item.price * item.quantity).toFixed(2)}</div>
+                  <div className="cart-item-price">{formatPEN(item.price * item.quantity)}</div>
                   <button
                     type="button"
                     className="cart-item-remove"
                     aria-label="Quitar del carrito"
                     onClick={() => removeFromCart(item.id)}
                   >
-                    🗑
+                    <Icon name="trash" />
                   </button>
                 </div>
               ))}
@@ -98,20 +89,24 @@ export default function CartPanel({ open, onClose }: CartPanelProps) {
 
             <div className="cart-panel-footer">
               <span>Total</span>
-              <strong>S/ {totalPrice.toFixed(2)}</strong>
+              <strong>{formatPEN(totalPrice)}</strong>
             </div>
-            {error && <p className="cart-error">{error}</p>}
             <button
               type="button"
               className="btn btn-primary btn-block cart-checkout-btn"
               onClick={handleComprar}
-              disabled={comprando}
             >
-              {comprando ? 'Reservando…' : 'Reservar'}
+              Reservar
             </button>
           </>
         )}
       </div>
+      {checkoutOpen && (
+        <CheckoutModal
+          onClose={() => setCheckoutOpen(false)}
+          onFinished={onClose}
+        />
+      )}
     </div>
   )
 }

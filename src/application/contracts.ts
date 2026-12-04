@@ -4,9 +4,12 @@ import type { CreateOfertaParams, OfertaConComercio, OfertaPayload, OwnedOferta 
 import type { ProductoEstado, ProductoPayload } from '../types/producto'
 import type { InitialUserData, InitialUserProfile, UserDocument, UserRole } from '../types/user'
 import type { CartItem } from '../types/cart'
-import type { ReservaConOferta } from '../types/reserva'
+import type { CheckoutRequest } from '../types/checkout'
+import type { EstadoReserva, ReservaConOferta, ReservaDocument } from '../types/reserva'
 import type { ProductoAdminRecord } from '../types/productoAdmin'
 import type { ProductoDocument } from '../types/producto'
+import type { CompraDocument } from '../types/compra'
+import type { PurchasePageRequest, PurchasePage, PurchasePeriodRequest } from '../ports/compraRepository'
 
 export interface ProductCatalogApplication {
   createProducto(uid: string, payload: ProductoPayload): Promise<string>
@@ -25,6 +28,8 @@ export interface ProductManagementApplication {
 
 export interface OfferListQueryApplication {
   getOfertas(): Promise<OfertaConComercio[]>
+  getOfertasVigentes(): Promise<OfertaConComercio[]>
+  countOfertasCreadasDesde(since: Date, until: Date): Promise<number>
 }
 
 export interface OfferDetailsQueryApplication {
@@ -53,21 +58,50 @@ export interface AccountQueryApplication {
   listStores(): Promise<ManagedAccount[]>
 }
 
+export interface PurchaseAdminQueryApplication {
+  listPurchases(request?: PurchasePageRequest): Promise<PurchasePage>
+  countPurchases(request: PurchasePeriodRequest): Promise<number>
+}
+
 export interface AccountManagementApplication {
   setAccountStatus(id: string, role: UserRole, status: AccountStatus): Promise<void>
   deleteAccountDocument(id: string, role: UserRole): Promise<void>
 }
 
 export interface ReservationCheckoutApplication {
-  crearReservasDesdeCarrito(idUsuario: string, emailUsuario: string, items: CartItem[]): Promise<string[]>
+  crearReservasDesdeCarrito(
+    idUsuario: string,
+    emailUsuario: string,
+    items: CartItem[],
+    nombreUsuario?: string | null,
+  ): Promise<string[]>
+  confirmarCheckout(
+    idUsuario: string,
+    emailUsuario: string,
+    items: CartItem[],
+    request: CheckoutRequest,
+    nombreUsuario?: string | null,
+  ): Promise<string[]>
 }
 
 export interface ReservationManagementApplication {
-  cancelarReserva(reserva: ReservaConOferta): Promise<void>
+  cancelarReserva(idReserva: string): Promise<void>
+}
+
+export interface ReservationAdminApplication {
+  getAllReservasForAdmin(): Promise<ReservaDocument[]>
+  updateReservaEstado(idReserva: string, estado: EstadoReserva): Promise<void>
+  deleteReserva(idReserva: string): Promise<void>
 }
 
 export interface ReservationHistoryApplication {
   getReservasByUsuario(idUsuario: string): Promise<ReservaConOferta[]>
+}
+
+export interface ReservationAdminApplication {
+  getAllReservasForAdmin(): Promise<ReservaDocument[]>
+  updateReservaEstado(idReserva: string, estado: EstadoReserva): Promise<void>
+  deleteReservaForAdmin(idReserva: string): Promise<void>
 }
 
 export interface CurrentUserQueryApplication {
@@ -92,12 +126,35 @@ export interface AuthRegistrationApplication {
   signInWithGoogle(role: UserRole, profile?: InitialUserData['profile']): Promise<AuthIdentity>
 }
 
+export interface SignupStartApplication {
+  startEmailSignup(input: {
+    email: string
+    password: string
+    role: UserRole
+    profile?: InitialUserProfile
+  }): void
+  startGoogleSignup(role: UserRole, profile?: InitialUserProfile): Promise<AuthIdentity>
+}
+
+export interface PendingSignupQueryApplication {
+  getPendingSignupRole(): UserRole | null
+}
+
+export interface SignupCompletionApplication {
+  completeSignup(profile: InitialUserProfile): Promise<AuthIdentity>
+  cancelSignup(): Promise<void>
+}
+
 export interface EmailSignInApplication {
   signInWithEmail(email: string, password: string): Promise<AuthIdentity>
 }
 
 export interface GoogleSignInApplication {
   loginWithGoogle(): Promise<AuthIdentity>
+}
+
+export interface AdminClaimQueryApplication {
+  hasAdminClaim(): Promise<boolean>
 }
 
 export interface SignOutApplication {
@@ -117,37 +174,64 @@ export interface ProfileEditingApplication {
   ): Promise<void>
 }
 
-export interface FoodBackApplication extends
+export interface ProductApplication extends
   ProductCatalogApplication,
   ProductAdminQueryApplication,
-  ProductManagementApplication,
+  ProductManagementApplication {}
+
+export interface OfferApplication extends
   OfferListQueryApplication,
   OfferDetailsQueryApplication,
   OfferOwnerQueryApplication,
   OfferEditingApplication,
   OfferCreationApplication,
-  OfferPublishingApplication,
+  OfferPublishingApplication {}
+
+export interface AccountApplication extends
   AccountQueryApplication,
-  AccountManagementApplication,
+  AccountManagementApplication {}
+
+export interface ReservationApplication extends
   ReservationCheckoutApplication,
   ReservationManagementApplication,
   ReservationHistoryApplication,
+  ReservationAdminApplication {}
+
+export interface AuthenticationApplication extends
   CurrentUserQueryApplication,
   AuthStateSubscriptionApplication,
-  UserProfileQueryApplication,
   AuthRegistrationApplication,
+  SignupStartApplication,
+  PendingSignupQueryApplication,
+  SignupCompletionApplication,
   EmailSignInApplication,
   GoogleSignInApplication,
-  SignOutApplication,
+  AdminClaimQueryApplication,
+  SignOutApplication {}
+
+export interface UserProfileApplication extends
+  UserProfileQueryApplication,
   ProfileOnboardingApplication,
   ProfileEditingApplication {}
+
+export interface ApplicationServices {
+  products: ProductApplication
+  offers: OfferApplication
+  accounts: AccountApplication
+  reservations: ReservationApplication
+  purchases: PurchaseAdminQueryApplication
+  authentication: AuthenticationApplication
+  userProfiles: UserProfileApplication
+}
 
 export type {
   AccountStatus,
   AuthIdentity,
+  CompraDocument,
   ManagedAccount,
   OfertaConComercio,
   OwnedOferta,
   ProductoAdminRecord,
   ReservaConOferta,
+  ReservaDocument,
 }

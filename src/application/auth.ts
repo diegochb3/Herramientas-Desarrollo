@@ -1,20 +1,17 @@
 import type {
   AuthIdentity,
-  IAuthProfileUpdater,
+  IAuthAdminClaimReader,
   IAuthRegistrar,
   IAuthSession,
   IAuthSignIn,
   IAuthSignOut,
 } from '../ports/authGateway'
 import type {
-  IOnboardingProfileWriter,
   IProfileCreator,
-  IProfileEditor,
-  UserProfileReader,
 } from '../ports/userProfileRepository'
-import type { InitialUserData, InitialUserProfile, UserDocument, UserRole } from '../types/user'
+import type { InitialUserData, UserRole } from '../types/user'
 
-function getDisplayName(profile: InitialUserData['profile']): string | null {
+export function getDisplayName(profile: InitialUserData['profile']): string | null {
   if (profile && 'firstName' in profile) {
     return [profile.firstName, profile.lastName].filter(Boolean).join(' ') || null
   }
@@ -54,30 +51,6 @@ export async function signInWithGoogle(
   return user
 }
 
-export function updateUserProfile(
-  profiles: IOnboardingProfileWriter,
-  uid: string,
-  role: UserRole,
-  profile: InitialUserProfile,
-): Promise<void> {
-  return profiles.updateOnboarding(uid, role, profile)
-}
-
-export async function saveProfileChanges(
-  authSession: IAuthSession,
-  authProfileUpdater: IAuthProfileUpdater,
-  profiles: IProfileEditor,
-  uid: string,
-  role: UserRole,
-  profile: InitialUserProfile,
-  displayName: string | null,
-): Promise<void> {
-  await profiles.saveChanges(uid, role, profile, displayName)
-  if (displayName && authSession.currentUser?.uid === uid) {
-    await authProfileUpdater.updateDisplayName(uid, displayName)
-  }
-}
-
 export function getCurrentUser(auth: IAuthSession): AuthIdentity | null {
   return auth.currentUser
 }
@@ -93,6 +66,10 @@ export function signInWithEmail(auth: IAuthSignIn, email: string, password: stri
   return auth.signInWithEmail(email, password)
 }
 
+export function hasAdminClaim(auth: IAuthAdminClaimReader): Promise<boolean> {
+  return auth.hasAdminClaim(true)
+}
+
 export async function loginWithGoogle(auth: IAuthSignIn, profiles: IProfileCreator): Promise<AuthIdentity> {
   const user = await auth.signInWithGoogle()
   await createInitialUserDocument(profiles, user, { role: 'consumer' })
@@ -101,8 +78,4 @@ export async function loginWithGoogle(auth: IAuthSignIn, profiles: IProfileCreat
 
 export function signOutUser(auth: IAuthSignOut): Promise<void> {
   return auth.signOut()
-}
-
-export function getUserDocument(profiles: UserProfileReader, uid: string): Promise<UserDocument | null> {
-  return profiles.getById(uid)
 }

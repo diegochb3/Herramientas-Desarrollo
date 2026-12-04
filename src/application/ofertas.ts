@@ -6,7 +6,11 @@ import type {
   OfertaWriter,
 } from '../ports/ofertaRepository'
 import type { ComercioReader } from '../ports/comercioRepository'
-import type { ProductoCreator } from '../ports/productoRepository'
+import type {
+  ProductoByIdReader,
+  ProductoCreator,
+} from '../ports/productoRepository'
+import type { IdGenerator, NamedIdGenerator } from '../ports/idGenerator'
 import type {
   CreateOfertaParams,
   OfertaConComercio,
@@ -15,20 +19,21 @@ import type {
   OwnedOferta,
 } from '../types/oferta'
 
-function generateOfferId(): string {
-  if (typeof crypto !== 'undefined' && 'randomUUID' in crypto) return crypto.randomUUID()
-  return `off_${Date.now()}_${Math.random().toString(36).slice(2, 12)}`
-}
-
-export function createOferta(repository: OfertaCreator, { uid, payload }: CreateOfertaParams): Promise<string> {
-  const idProducto = generateOfferId()
-  return repository.create(uid, payload, idProducto)
+export function createOferta(
+  repository: OfertaCreator,
+  { uid, payload }: CreateOfertaParams,
+  idGenerator: IdGenerator,
+  offerIds: NamedIdGenerator,
+): Promise<string> {
+  const idProducto = idGenerator.next()
+  return repository.create(uid, payload, idProducto, offerIds.next(payload.nombre_producto))
 }
 
 export async function createOfertaConProducto(
   { uid, payload }: CreateOfertaParams,
   productoCreator: ProductoCreator,
   ofertaCreator: OfertaCreator,
+  offerIds: NamedIdGenerator,
 ): Promise<string> {
   const idProducto = await productoCreator.create(
     {
@@ -42,20 +47,58 @@ export async function createOfertaConProducto(
     },
     uid,
   )
-  return ofertaCreator.create(uid, payload, idProducto, generateOfferId())
+  return ofertaCreator.create(uid, payload, idProducto, offerIds.next(payload.nombre_producto))
 }
 
-export async function getOfertas(
-  repository: OfertaListReader,
+async function enrichOfertas(
+  ofertas: Array<{ id: string; data: OfertaDocument }>,
   comercios: ComercioReader,
 ): Promise<OfertaConComercio[]> {
-  const ofertas = await repository.listAll()
   const cache = new Map<string, Promise<Awaited<ReturnType<ComercioReader['getCommerceById']>>>>()
 
   return Promise.all(ofertas.map(async ({ id, data }) => {
     if (!cache.has(data.id_comercio)) cache.set(data.id_comercio, comercios.getCommerceById(data.id_comercio))
     return { id, data, comercio: await cache.get(data.id_comercio)! }
   }))
+}
+
+export async function getOfertas(
+  repository: OfertaListReader,
+  comercios: ComercioReader,
+): Promise<OfertaConComercio[]> {
+  return enrichOfertas(await repository.listAll(), comercios)
+}
+
+export async function getOfertasVigentes(
+  repository: OfertaListReader,
+  comercios: ComercioReader,
+  productos: ProductoByIdReader,
+): Promise<OfertaConComercio[]> {
+  const offers = await repository.listByLimitDate()
+  const productCache = new Map<string, ReturnType<ProductoByIdReader['getById']>>()
+  const visibleOffers = await Promise.all(offers.map(async (offer) => {
+    let productLookup = productCache.get(offer.data.id_producto)
+    if (!productLookup) {
+      productLookup = productos.getById(offer.data.id_producto)
+      productCache.set(offer.data.id_producto, productLookup)
+    }
+
+    const product = await productLookup
+    return product?.estado === 'activo' && offer.data.estado === 'disponible' ? offer : null
+  }))
+
+  return enrichOfertas(
+    visibleOffers.filter((offer): offer is (typeof offers)[number] => offer !== null),
+    comercios,
+  )
+}
+
+export function countOfertasCreadasDesde(
+  repository: OfertaListReader,
+  since: Date,
+  until: Date,
+): Promise<number> {
+  return repository.countCreatedSince(since, until)
 }
 
 export async function getOfertaById(

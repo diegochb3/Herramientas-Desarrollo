@@ -1,7 +1,8 @@
 import { lazy, Suspense, useState } from 'react'
-import { Routes, Route } from 'react-router-dom'
+import { Routes, Route, Navigate } from 'react-router-dom'
 import Header from './components/Header'
 import Footer from './components/Footer'
+import AdminRoute from './components/admin/AdminRoute'
 
 const LoginModal = lazy(() => import('./components/LoginModal'))
 const SignUpForm = lazy(() => import('./components/SignUpForm'))
@@ -15,6 +16,7 @@ const Onboarding = lazy(() => import('./pages/Onboarding'))
 const Perfil = lazy(() => import('./pages/Perfil'))
 const Publicar = lazy(() => import('./pages/Publicar'))
 const ReservaExclusiva = lazy(() => import('./pages/ReservaExclusiva'))
+const AdminDashboard = lazy(() => import('./pages/AdminDashboard'))
 
 export default function App() {
   const [loginOpen, setLoginOpen] = useState(false)
@@ -33,10 +35,15 @@ export default function App() {
             <Route path="/para-negocios" element={<ParaNegocios />} />
             <Route path="/registro-negocio" element={<RegistroNegocio />} />
             <Route path="/registro" element={<SignUpForm />} />
+            <Route path="/onboarding" element={<Navigate to="/registro" replace />} />
             <Route path="/onboarding/:role" element={<Onboarding />} />
             <Route path="/perfil" element={<Perfil />} />
             <Route path="/publicar" element={<Publicar />} />
-            <Route path="/reserva/:id" element={<ReservaExclusiva />} />
+            <Route
+              path="/reserva/:id"
+              element={<ReservaExclusiva onOpenLogin={() => setLoginOpen(true)} />}
+            />
+            <Route path="/admin" element={<AdminRoute><AdminDashboard /></AdminRoute>} />
           </Routes>
         </Suspense>
       </main>

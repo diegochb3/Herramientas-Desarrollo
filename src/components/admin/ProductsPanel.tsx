@@ -1,8 +1,19 @@
 import { useMemo, useState } from "react";
 import ConfirmDialog from "./ConfirmDialog";
+import CreationDateFilter from "./CreationDateFilter";
 import { formatCurrency, formatRelative } from "../../utils/adminFormatters";
 import type { ProductoEstado } from "../../types/producto";
 import type { ProductoAdminItem } from "../../types/productoAdmin";
+import {
+  countAdminStatuses,
+  filterAdminItems,
+  paginateAdminItems,
+} from "../../utils/adminPanelData";
+import {
+  matchesCreationDateRange,
+  type CreationDateRange,
+} from "../../utils/adminDateFilter";
+import Icon from "../Icon";
 
 type ProductStatus = ProductoEstado;
 
@@ -23,19 +34,21 @@ const PAGE_SIZE = 8;
 
 type PendingAction = {
   product: ProductoAdminItem;
-  action: "activar" | "pausar" | "eliminar";
+  action: "activar" | "pausar" | "archivar";
 };
 
 interface ProductsPanelProps {
   initialProducts: ProductoAdminItem[];
-  onStatusChange?: (id: string, status: ProductStatus) => Promise<void>;
-  onDelete?: (id: string) => Promise<void>;
+  onStatusChange: (id: string, status: ProductStatus) => Promise<void>;
+  onDelete: (id: string) => Promise<void>;
+  onProductsChange?: (products: ProductoAdminItem[]) => void;
 }
 
 export default function ProductsPanel({
   initialProducts,
   onStatusChange,
   onDelete,
+  onProductsChange,
 }: ProductsPanelProps) {
   const [products, setProducts] = useState<ProductoAdminItem[]>(initialProducts);
   const [query, setQuery] = useState("");
@@ -43,38 +56,39 @@ export default function ProductsPanel({
     "todos",
   );
   const [storeFilter, setStoreFilter] = useState("todos");
+  const [creationDateRange, setCreationDateRange] =
+    useState<CreationDateRange>("todos");
   const [page, setPage] = useState(1);
   const [pending, setPending] = useState<PendingAction | null>(null);
   const [loading, setLoading] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   const stores = useMemo(
     () => Array.from(new Set(products.map((p) => p.storeName))).sort(),
     [products],
   );
 
-  const filtered = useMemo(() => {
-    return products.filter((p) => {
-      const matchesQuery =
-        p.name.toLowerCase().includes(query.toLowerCase()) ||
-        p.storeName.toLowerCase().includes(query.toLowerCase());
-      const matchesStatus =
-        statusFilter === "todos" || p.status === statusFilter;
-      const matchesStore =
-        storeFilter === "todos" || p.storeName === storeFilter;
-      return matchesQuery && matchesStatus && matchesStore;
-    });
-  }, [products, query, statusFilter, storeFilter]);
-
-  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
-  const pageItems = filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
+  const filtered = useMemo(
+    () =>
+      filterAdminItems(
+        products,
+        query,
+        (product) => [product.name, product.storeName],
+        (product) =>
+          (statusFilter === "todos" || product.status === statusFilter) &&
+          (storeFilter === "todos" || product.storeName === storeFilter) &&
+          matchesCreationDateRange(product.createdAt, creationDateRange),
+      ),
+    [products, query, statusFilter, storeFilter, creationDateRange],
+  );
+  const { pageItems, currentPage, totalPages } = paginateAdminItems(
+    filtered,
+    page,
+    PAGE_SIZE,
+  );
 
   const counts = useMemo(
-    () => ({
-      total: products.length,
-      activos: products.filter((p) => p.status === "activo").length,
-      pausados: products.filter((p) => p.status === "pausado").length,
-      agotados: products.filter((p) => p.status === "agotado").length,
-    }),
+    () => countAdminStatuses(products, STATUSES, (product) => product.status),
     [products],
   );
 
@@ -82,26 +96,33 @@ export default function ProductsPanel({
     return (value: T) => {
       setter(value);
       setPage(1);
+      setActionError(null);
     };
   }
 
   async function applyAction() {
     if (!pending) return;
     setLoading(true);
+    setActionError(null);
     try {
-      if (pending.action === "eliminar") {
-        await onDelete?.(pending.product.id);
-        setProducts((prev) => prev.filter((p) => p.id !== pending.product.id));
+      let updatedProducts: ProductoAdminItem[];
+      if (pending.action === "archivar") {
+        await onDelete(pending.product.id);
+        updatedProducts = products.filter((p) => p.id !== pending.product.id);
       } else {
         const newStatus: ProductStatus =
           pending.action === "pausar" ? "pausado" : "activo";
-        await onStatusChange?.(pending.product.id, newStatus);
-        setProducts((prev) =>
-          prev.map((p) =>
+        await onStatusChange(pending.product.id, newStatus);
+        updatedProducts = products.map((p) =>
             p.id === pending.product.id ? { ...p, status: newStatus } : p,
-          ),
         );
       }
+      setProducts(updatedProducts);
+      onProductsChange?.(updatedProducts);
+      setPending(null);
+    } catch (error) {
+      console.error("No se pudo completar la acción administrativa sobre el producto.", error);
+      setActionError("No se pudo completar la acción. Verifica tus permisos e inténtalo de nuevo.");
       setPending(null);
     } finally {
       setLoading(false);
@@ -113,37 +134,37 @@ export default function ProductsPanel({
       <div className="admin-stats">
         <div className="stat-card">
           <span className="stat-icon" aria-hidden="true">
-            📦
+            <Icon name="package" />
           </span>
           <div>
-            <p className="stat-value">{counts.total}</p>
+            <p className="stat-value">{products.length}</p>
             <p className="stat-label">Total de productos</p>
           </div>
         </div>
         <div className="stat-card">
           <span className="stat-icon" aria-hidden="true">
-            🟢
+            <Icon name="checkCircle" />
           </span>
           <div>
-            <p className="stat-value">{counts.activos}</p>
+            <p className="stat-value">{counts.get("activo")}</p>
             <p className="stat-label">Activos</p>
           </div>
         </div>
         <div className="stat-card">
           <span className="stat-icon" aria-hidden="true">
-            🕓
+            <Icon name="clock" />
           </span>
           <div>
-            <p className="stat-value">{counts.pausados}</p>
+            <p className="stat-value">{counts.get("pausado")}</p>
             <p className="stat-label">Pausados</p>
           </div>
         </div>
         <div className="stat-card">
           <span className="stat-icon" aria-hidden="true">
-            🔴
+            <Icon name="circleX" />
           </span>
           <div>
-            <p className="stat-value">{counts.agotados}</p>
+            <p className="stat-value">{counts.get("agotado")}</p>
             <p className="stat-label">Agotados</p>
           </div>
         </div>
@@ -151,16 +172,23 @@ export default function ProductsPanel({
 
       <div className="admin-panel">
         <div className="admin-toolbar">
-          <div className="search-field">
-            <span aria-hidden="true">🔍</span>
+          <div className="search-field" role="search">
+            <span aria-hidden="true"><Icon name="search" /></span>
             <input
+              type="search"
+              aria-label="Buscar productos por nombre o comercio"
               value={query}
               onChange={(e) => updateFilter(setQuery)(e.target.value)}
               placeholder="Buscar producto o comercio"
             />
           </div>
           <div className="toolbar-filters">
+            <CreationDateFilter
+              value={creationDateRange}
+              onChange={(value) => updateFilter(setCreationDateRange)(value)}
+            />
             <select
+              aria-label="Filtrar productos por comercio"
               value={storeFilter}
               onChange={(e) => updateFilter(setStoreFilter)(e.target.value)}
             >
@@ -172,6 +200,7 @@ export default function ProductsPanel({
               ))}
             </select>
             <select
+              aria-label="Filtrar productos por estado"
               value={statusFilter}
               onChange={(e) =>
                 updateFilter(setStatusFilter)(
@@ -188,6 +217,12 @@ export default function ProductsPanel({
             </select>
           </div>
         </div>
+
+        {actionError && (
+          <div className="admin-error-banner" role="alert">
+            {actionError}
+          </div>
+        )}
 
         <div className="table-wrap">
           <table className="accounts-table">
@@ -207,7 +242,7 @@ export default function ProductsPanel({
                   <td>
                     <p className="account-name">{p.name}</p>
                     <p className="account-email">
-                      {p.category} · actualizado {formatRelative(p.updatedAt)}
+                      {p.category} · creado {formatRelative(p.createdAt)}
                     </p>
                   </td>
                   <td>{p.storeName}</td>
@@ -229,7 +264,7 @@ export default function ProductsPanel({
                             setPending({ product: p, action: "activar" })
                           }
                         >
-                          ✅
+                          <Icon name="check" />
                         </button>
                       )}
                       {p.status !== "pausado" && (
@@ -241,18 +276,19 @@ export default function ProductsPanel({
                             setPending({ product: p, action: "pausar" })
                           }
                         >
-                          ⏸️
+                          <Icon name="pause" />
                         </button>
                       )}
                       <button
                         type="button"
                         className="icon-btn icon-btn-danger"
-                        title="Eliminar producto"
+                        title="Archivar producto"
+                        aria-label={`Archivar ${p.name}`}
                         onClick={() =>
-                          setPending({ product: p, action: "eliminar" })
+                          setPending({ product: p, action: "archivar" })
                         }
                       >
-                        🗑️
+                        <Icon name="archive" />
                       </button>
                     </div>
                   </td>
@@ -272,23 +308,23 @@ export default function ProductsPanel({
 
         <div className="admin-pagination">
           <p>
-            Mostrando {pageItems.length ? (page - 1) * PAGE_SIZE + 1 : 0}–
-            {(page - 1) * PAGE_SIZE + pageItems.length} de {filtered.length}
+            Mostrando {pageItems.length ? (currentPage - 1) * PAGE_SIZE + 1 : 0}–
+            {(currentPage - 1) * PAGE_SIZE + pageItems.length} de {filtered.length}
           </p>
           <div className="pagination-controls">
             <button
               type="button"
-              onClick={() => setPage((p) => Math.max(1, p - 1))}
-              disabled={page === 1}
+              onClick={() => setPage(Math.max(1, currentPage - 1))}
+              disabled={currentPage === 1}
             >
-              ◀
+              <Icon name="chevronLeft" />
             </button>
             <button
               type="button"
-              onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-              disabled={page === totalPages}
+              onClick={() => setPage(Math.min(totalPages, currentPage + 1))}
+              disabled={currentPage === totalPages}
             >
-              ▶
+              <Icon name="chevronRight" />
             </button>
           </div>
         </div>
@@ -301,17 +337,17 @@ export default function ProductsPanel({
               ? "Pausar producto"
               : pending.action === "activar"
                 ? "Activar producto"
-                : "Eliminar producto"
+                : "Archivar producto"
           }
           message={
             pending.action === "pausar"
-              ? `${pending.product.name} dejará de mostrarse a los usuarios hasta que lo reactives.`
+              ? `${pending.product.name} y su oferta asociada dejarán de mostrarse a los usuarios hasta que los reactives.`
               : pending.action === "activar"
                 ? `${pending.product.name} volverá a estar visible para los usuarios.`
-                : `Esta acción es permanente. Se eliminará "${pending.product.name}" del catálogo.`
+                : `${pending.product.name} y su oferta asociada dejarán de estar disponibles para los usuarios, pero sus registros se conservarán en el historial.`
           }
           confirmLabel="Confirmar"
-          variant={pending.action === "eliminar" ? "danger" : "primary"}
+          variant={pending.action === "archivar" ? "danger" : "primary"}
           loading={loading}
           onCancel={() => setPending(null)}
           onConfirm={applyAction}

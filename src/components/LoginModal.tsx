@@ -1,6 +1,12 @@
 import { useState, type FormEvent, type MouseEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { useEmailSignIn, useGoogleSignIn } from '../context/ApplicationContext'
+import logo from '../assets/images/foodback-logo.png'
+import {
+  useAdminClaimQuery,
+  useEmailSignIn,
+  useGoogleSignIn,
+} from '../context/ApplicationContext'
+import Icon from './Icon'
 
 interface LoginModalProps {
   onClose: () => void
@@ -11,6 +17,7 @@ type Tab = 'login' | 'register'
 export default function LoginModal({ onClose }: LoginModalProps) {
   const { loginWithGoogle } = useGoogleSignIn()
   const { signInWithEmail } = useEmailSignIn()
+  const { hasAdminClaim } = useAdminClaimQuery()
   const navigate = useNavigate()
   const [tab, setTab] = useState<Tab>('login')
   const [showPass, setShowPass] = useState(false)
@@ -24,25 +31,48 @@ export default function LoginModal({ onClose }: LoginModalProps) {
     if (e.target === e.currentTarget) onClose()
   }
 
-  const handleSubmit = (e: FormEvent<HTMLFormElement>) => {
+  async function finishSignIn() {
+    try {
+      const isAdmin = await hasAdminClaim()
+      if (isAdmin) navigate('/admin')
+      onClose()
+    } catch (error) {
+      console.error('No se pudieron verificar los permisos tras iniciar sesión.', error)
+      setAuthError(
+        'Iniciaste sesión, pero no pudimos verificar tus permisos. Comprueba la conexión e inténtalo de nuevo.',
+      )
+    }
+  }
+
+  const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault()
     setAuthError('')
     setLoading(true)
-    signInWithEmail(email, password)
-      .then(() => onClose())
-      .catch((error: unknown) => {
-        setAuthError(error instanceof Error ? 'Correo o contraseña incorrectos.' : 'No pudimos iniciar sesión.')
-      })
-      .finally(() => setLoading(false))
+    try {
+      await signInWithEmail(email, password)
+    } catch (error) {
+      setAuthError(error instanceof Error ? 'Correo o contraseña incorrectos.' : 'No pudimos iniciar sesión.')
+      setLoading(false)
+      return
+    }
+
+    await finishSignIn()
+    setLoading(false)
   }
 
-  const handleGoogle = () => {
+  const handleGoogle = async () => {
     setAuthError('')
     setGoogleLoading(true)
-    loginWithGoogle()
-      .then(() => onClose())
-      .catch(() => setAuthError('No pudimos conectar con Google.'))
-      .finally(() => setGoogleLoading(false))
+    try {
+      await loginWithGoogle()
+    } catch {
+      setAuthError('No pudimos conectar con Google.')
+      setGoogleLoading(false)
+      return
+    }
+
+    await finishSignIn()
+    setGoogleLoading(false)
   }
 
   return (
@@ -50,11 +80,7 @@ export default function LoginModal({ onClose }: LoginModalProps) {
       <div className="modal-box">
         <div className="modal-head">
           <div className="logo">
-            <span className="logo-mark" aria-hidden="true">♻</span>
-            <span>
-              <span className="logo-text">FOODBACK</span>
-              <small className="logo-tagline">Buena comida, segunda oportunidad</small>
-            </span>
+            <img className="brand-logo" src={logo} alt="FoodBack" />
           </div>
           <button className="modal-close" aria-label="Cerrar" onClick={onClose}>×</button>
         </div>
@@ -98,7 +124,7 @@ export default function LoginModal({ onClose }: LoginModalProps) {
                 onClick={() => setShowPass((v) => !v)}
                 aria-label={showPass ? 'Ocultar contraseña' : 'Mostrar contraseña'}
               >
-                {showPass ? '🙈' : '👁'}
+                <Icon name={showPass ? 'eyeOff' : 'eye'} />
               </button>
             </div>
           </div>
@@ -112,7 +138,7 @@ export default function LoginModal({ onClose }: LoginModalProps) {
 
         <div className="divider-text">— o continúa con —</div>
         <button type="button" className="google-btn" onClick={handleGoogle} disabled={loading || googleLoading}>
-          {googleLoading ? 'Conectando...' : '🔴 Continuar con Google'}
+          {googleLoading ? 'Conectando...' : 'Continuar con Google'}
         </button>
 
         <div className="register-line">
