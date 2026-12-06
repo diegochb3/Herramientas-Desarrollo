@@ -4,9 +4,9 @@ CURSO Herramientas de Desarrollo
 
 Autor(es)
 
-Chocos Borja, Diego Gabriel
-Eddy Manuel Timoteo Sixto
-Vargas Mazgo, Edson Adrian
+Chocos Borja, Diego Gabriel;
+Eddy Manuel Timoteo Sixto;
+Vargas Mazgo, Edson Adrian;
 Tom Andree Sarmiento Chacaliaza
 
 Docente
